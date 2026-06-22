@@ -1,0 +1,1604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Ledger — Budget</title>
+
+<!-- Native-feel viewport: fits notches, no double-tap / pinch zoom -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="description" content="A private, offline budgeting app: monthly tracker, annual dashboard, and emergency-fund planner." />
+
+<!-- PWA + iOS/Android app meta -->
+<meta name="theme-color" content="#11222F" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Ledger — Budget" />
+<meta name="format-detection" content="telephone=no" />
+
+<!-- Tailwind (Play CDN; cached for offline by the service worker) -->
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: #F4F6F8;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;        /* no pull-to-refresh bounce */
+    touch-action: manipulation;            /* removes the double-tap-to-zoom delay */
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  input, textarea, select { user-select: text; }
+
+  /* Lightweight install pill (Chrome/Android) */
+  #installBar {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(env(safe-area-inset-bottom) + 78px);
+    z-index: 50; display: none; align-items: center; gap: 10px;
+    background: #11222F; color: #fff; border-radius: 9999px;
+    padding: 9px 9px 9px 16px; box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+    font: 500 14px/1 ui-sans-serif, system-ui, sans-serif;
+  }
+  @media (min-width: 640px){ #installBar{ bottom: 24px; right: 24px; left: auto; transform: none; } }
+  #installBar button { all: unset; cursor: pointer; }
+  #installGo { background:#A87B1E; color:#fff; padding:7px 14px; border-radius:9999px; font-weight:600; }
+  #installX { color: rgba(255,255,255,0.55); padding: 4px 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <div id="installBar" role="dialog" aria-label="Install app">
+    <span>Install Ledger — Budget</span>
+    <button id="installGo">Add</button>
+    <button id="installX" aria-label="Dismiss">&#10005;</button>
+  </div>
+
+  <!-- ════════════════════════ PWA bootstrap ════════════════════════ -->
+  <script>
+    /* ════════════════════════════════════════════════════════════════
+       PASTE YOUR APP ICON URL BELOW  (one 512x512 PNG is enough).
+       Installable PWAs require a reachable icon, so set this before
+       deploying or the "Add to Home Screen" install will not appear.
+       ════════════════════════════════════════════════════════════════ */
+    const APP_ICON_URL = "https://REPLACE-WITH-YOUR-ICON-URL/icon-512.png";
+    /* ════════════════════════════════════════════════════════════════ */
+
+    const APP_NAME = "Ledger — Budget";
+
+    // (1) Inline web-app manifest — no separate manifest.json file needed.
+    const manifest = {
+      name: APP_NAME,
+      short_name: "Ledger",
+      description: "Private offline budgeting: tracker, dashboard, emergency fund.",
+      start_url: ".",
+      scope: ".",
+      display: "standalone",                 // hides browser UI when installed
+      display_override: ["standalone", "minimal-ui"],
+      orientation: "portrait",
+      background_color: "#F4F6F8",
+      theme_color: "#11222F",
+      icons: [
+        { src: APP_ICON_URL, sizes: "192x192", type: "image/png", purpose: "any" },
+        { src: APP_ICON_URL, sizes: "512x512", type: "image/png", purpose: "any" },
+        { src: APP_ICON_URL, sizes: "512x512", type: "image/png", purpose: "maskable" }
+      ]
+    };
+    try {
+      const blob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+      const mlink = document.createElement("link");
+      mlink.rel = "manifest";
+      mlink.href = URL.createObjectURL(blob);
+      document.head.appendChild(mlink);
+
+      const apple = document.createElement("link");      // iOS home-screen icon
+      apple.rel = "apple-touch-icon";
+      apple.href = APP_ICON_URL;
+      document.head.appendChild(apple);
+    } catch (e) { console.warn("Manifest setup skipped:", e); }
+
+    // (2) Register the service worker (sw.js sits next to this file).
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js").catch((e) =>
+          console.warn("Service worker not active (needs HTTPS hosting):", e)
+        );
+      });
+    }
+
+    // (3) Custom install button. iOS Safari: use Share -> Add to Home Screen.
+    let deferredPrompt = null;
+    const bar = document.getElementById("installBar");
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      if (bar) bar.style.display = "flex";
+    });
+    const go = document.getElementById("installGo");
+    if (go) go.addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch (e) {}
+      deferredPrompt = null;
+      if (bar) bar.style.display = "none";
+    });
+    const xb = document.getElementById("installX");
+    if (xb) xb.addEventListener("click", () => { if (bar) bar.style.display = "none"; });
+    window.addEventListener("appinstalled", () => { if (bar) bar.style.display = "none"; });
+  </script>
+
+  <!-- React + lucide via ESM CDN (cached for offline by the service worker) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@18.3.1",
+      "react-dom": "https://esm.sh/react-dom@18.3.1?external=react",
+      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react",
+      "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+    }
+  }
+  </script>
+
+  <!-- Babel compiles the JSX module in the browser -->
+  <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"></script>
+  <script type="text/babel" data-type="module" data-presets="react">
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { useState, useEffect, useRef, useMemo } from "react";
+import {
+  LayoutDashboard,
+  CalendarDays,
+  ShieldCheck,
+  Pencil,
+  Check,
+  Download,
+  Upload,
+  Sparkles,
+  RotateCcw,
+  Plus,
+  Trash2,
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  PiggyBank,
+  ArrowUpRight,
+  ArrowDownRight,
+  ChevronDown,
+  Copy,
+} from "lucide-react";
+
+/* ------------------------------------------------------------------ *
+ * Design tokens — a quiet "private ledger" identity.
+ * Deep navy ink + brass signature accent on cool paper. Figures are
+ * set in tabular monospace so columns align like a real ledger.
+ * ------------------------------------------------------------------ */
+const C = {
+  paper: "#F4F6F8",
+  surface: "#FFFFFF",
+  ink: "#11222F",
+  ink2: "#5B6775",
+  ink3: "#8A95A1",
+  line: "#E4E8ED",
+  lineStrong: "#D2D9E0",
+  brass: "#A87B1E",
+  brassSoft: "#F4ECD8",
+  pos: "#0E7C57",
+  posSoft: "#E6F2EC",
+  neg: "#B23A30",
+  negSoft: "#FAEAE7",
+  essential: "#3F5A73",
+  essentialSoft: "#ECF1F6",
+  disc: "#8A6A1C",
+  discSoft: "#F6EFDD",
+  other: "#5E5470",
+  otherSoft: "#EFEDF3",
+};
+
+const SANS =
+  'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+const MONO =
+  'ui-monospace, SFMono-Regular, Menlo, "DejaVu Sans Mono", Consolas, monospace';
+
+/* ------------------------------------------------------------------ *
+ * Domain model — mirrors the workbook structure exactly.
+ * ------------------------------------------------------------------ */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_FULL = {
+  Jan: "January", Feb: "February", Mar: "March", Apr: "April",
+  May: "May", Jun: "June", Jul: "July", Aug: "August",
+  Sep: "September", Oct: "October", Nov: "November", Dec: "December",
+};
+
+// type ∈ 'Essential' | 'Discretionary' | 'Other'
+const CATEGORIES = [
+  { key: "rent", label: "Rent", type: "Essential" },
+  { key: "utilities", label: "Utilities", type: "Essential" },
+  { key: "telephone", label: "Telephone", type: "Essential" },
+  { key: "food", label: "Food & Groceries", type: "Essential" },
+  { key: "taxi", label: "Transport — Taxi", type: "Essential" },
+  { key: "fuel", label: "Transport — Fuel", type: "Essential" },
+  { key: "oil", label: "Transport — Oil Change", type: "Essential" },
+  { key: "carwash", label: "Transport — Car Wash", type: "Essential" },
+  { key: "carmaint", label: "Transport — Maintenance", type: "Essential" },
+  { key: "carins", label: "Transport — Insurance", type: "Essential" },
+  { key: "restaurants", label: "Restaurants", type: "Discretionary" },
+  { key: "entertainment", label: "Entertainment", type: "Discretionary" },
+  { key: "childcare", label: "Childcare", type: "Discretionary" },
+  { key: "clothing", label: "Clothing", type: "Discretionary" },
+  { key: "vacation", label: "Vacation", type: "Discretionary" },
+  { key: "fee", label: "Fees", type: "Essential" },
+  { key: "memberships", label: "Other Memberships", type: "Discretionary" },
+  { key: "home", label: "Home", type: "Essential" },
+  { key: "investments", label: "Investments", type: "Other" },
+  { key: "bankfee", label: "Bank Fees", type: "Essential" },
+  { key: "other", label: "Other (e.g. Medical)", type: "Essential" },
+];
+
+const STORE_KEY = "pfb_state_v1";
+
+function emptyState() {
+  const months = {};
+  MONTHS.forEach((m) => {
+    months[m] = { salary: 0, other: 0, spend: {} };
+  });
+  return {
+    appName: "Ledger",
+    openingBalance: 0,
+    months,
+    customCategories: [], // [{ id, label, type }]
+    emergency: {
+      months: 6, // 1..12, chosen from the dropdown
+      spend: {}, // manual monthly expense per category key
+      currentFunds: 0, // emergency savings on hand today
+      monthlyContribution: 0, // amount saved toward the fund each month
+    },
+  };
+}
+
+/* Example numbers — the real figures from the source workbook
+ * (Aug–Dec). Loading these reproduces the spreadsheet's dashboard. */
+function sampleState() {
+  const s = emptyState();
+  const inc = {
+    Aug: [7504.2, 0], Sep: [4506.4, 0], Oct: [4506.4, 0],
+    Nov: [4506.4, 0], Dec: [4506.4, 1000],
+  };
+  Object.entries(inc).forEach(([m, [sal, oth]]) => {
+    s.months[m].salary = sal;
+    s.months[m].other = oth;
+  });
+  const spend = {
+    rent: { Aug: 1050, Sep: 1050, Oct: 1050, Nov: 1250, Dec: 3000 },
+    utilities: { Dec: 400 },
+    telephone: { Aug: 50.35, Sep: 50.53, Oct: 50.53, Nov: 50.53, Dec: 100 },
+    food: { Aug: 150.13, Sep: 250, Oct: 250, Nov: 600, Dec: 1500 },
+    fuel: { Aug: 60, Sep: 120, Oct: 120, Nov: 120, Dec: 150 },
+    oil: { Aug: 409.47 },
+    carins: { Aug: 162.05, Sep: 162.05, Oct: 162.05, Nov: 162.05, Dec: 175 },
+    childcare: { Dec: 200 },
+    vacation: { Aug: 261.88 },
+    fee: { Sep: 1000, Oct: 141.67, Nov: 250, Dec: 250 },
+    memberships: { Sep: 61.2, Oct: 61.2, Nov: 61.2, Dec: 120 },
+    home: { Aug: 80, Sep: 1500, Oct: 1500, Nov: 1500, Dec: 850 },
+    investments: { Sep: 300, Oct: 300, Nov: 300 },
+    bankfee: { Aug: 15.95, Sep: 15.95, Oct: 15.95, Nov: 15.95, Dec: 15.95 },
+    other: { Aug: 2000, Sep: 160, Oct: 160, Nov: 160, Dec: 160 },
+  };
+  Object.entries(spend).forEach(([key, byMonth]) => {
+    Object.entries(byMonth).forEach(([m, v]) => {
+      s.months[m].spend[key] = v;
+    });
+  });
+  // A custom line, demonstrating user-added categories (and the
+  // workbook's spare row: a one-time $3,000 purchase in September).
+  const cid = "c_onetime";
+  s.customCategories = [{ id: cid, label: "One-time purchase", type: "Discretionary" }];
+  s.months.Sep.spend[cid] = 3000;
+  // Emergency fund — a typical essential month, savings already in progress.
+  s.emergency = {
+    months: 6,
+    currentFunds: 5000,
+    monthlyContribution: 800,
+    spend: {
+      rent: 1050, utilities: 200, telephone: 60, food: 600,
+      fuel: 120, carins: 162.05, home: 300, bankfee: 15.95, other: 160,
+    },
+  };
+  return s;
+}
+
+/* ------------------------------------------------------------------ *
+ * Persistence adapter.
+ *
+ * Inside Claude's Artifact preview we use the Artifact's built-in
+ * persistent storage (window.storage) — private to you and durable
+ * across sessions. There is no localStorage reference here because
+ * that API is unavailable in the preview sandbox.
+ *
+ * To run this in your own React project, replace the two calls below
+ * with localStorage (it is synchronous, so just wrap in Promise):
+ *
+ *   const loadState = async () =>
+ *     JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+ *   const saveState = async (state) => {
+ *     localStorage.setItem(STORE_KEY, JSON.stringify(state));
+ *     return true;
+ *   };
+ * ------------------------------------------------------------------ */
+async function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && window.storage && window.storage.get) {
+      const r = await window.storage.get(STORE_KEY);
+      if (r && r.value) return JSON.parse(r.value);
+    }
+  } catch (e) {}
+  return null;
+}
+async function saveState(state) {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && window.storage && window.storage.set) {
+      await window.storage.set(STORE_KEY, JSON.stringify(state));
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+/* ------------------------------------------------------------------ *
+ * Formatting helpers.
+ * ------------------------------------------------------------------ */
+const fmt2 = new Intl.NumberFormat("en-CA", {
+  style: "currency", currency: "CAD", minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+const fmt0 = new Intl.NumberFormat("en-CA", {
+  style: "currency", currency: "CAD", minimumFractionDigits: 0, maximumFractionDigits: 0,
+});
+function money(n, dp = 2) {
+  if (!isFinite(n)) n = 0;
+  return (dp === 0 ? fmt0 : fmt2).format(n);
+}
+
+function Num({ value, dp = 2, className = "", style = {}, signed = false }) {
+  let color = style.color;
+  if (signed) color = value > 0 ? C.pos : value < 0 ? C.neg : C.ink2;
+  return (
+    <span
+      className={className}
+      style={{ fontFamily: MONO, fontVariantNumeric: "tabular-nums", ...style, color }}
+    >
+      {money(value, dp)}
+    </span>
+  );
+}
+
+function TypeChip({ type }) {
+  const map = {
+    Essential: [C.essential, C.essentialSoft],
+    Discretionary: [C.disc, C.discSoft],
+    Other: [C.other, C.otherSoft],
+  };
+  const [fg, bg] = map[type] || map.Other;
+  return (
+    <span
+      className="inline-block rounded px-2 py-0.5 text-xs font-medium"
+      style={{ color: fg, backgroundColor: bg }}
+    >
+      {type}
+    </span>
+  );
+}
+
+/* A number field that lets you type freely (decimals, partial input)
+ * while keeping the model numeric. Resyncs when the source changes. */
+function NumberInput({ value, onChange, ariaLabel, align = "right" }) {
+  const [text, setText] = useState(value ? String(value) : "");
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(value ? String(value) : "");
+  }, [value]);
+  return (
+    <div className="relative">
+      <span
+        className="pointer-events-none absolute top-1/2 -translate-y-1/2 text-sm"
+        style={{ left: 10, color: C.ink3, fontFamily: MONO }}
+      >
+        $
+      </span>
+      <input
+        aria-label={ariaLabel}
+        inputMode="decimal"
+        value={text}
+        placeholder="0.00"
+        onFocus={() => (focused.current = true)}
+        onBlur={() => {
+          focused.current = false;
+          setText(value ? String(value) : "");
+        }}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (/^[0-9]*\.?[0-9]*$/.test(v) || v === "") {
+            setText(v);
+            const n = v === "" || v === "." ? 0 : parseFloat(v);
+            onChange(isNaN(n) ? 0 : n);
+          }
+        }}
+        className="w-full rounded-lg border bg-white py-2 pr-3 text-right text-sm outline-none transition focus:border-transparent"
+        style={{
+          fontFamily: MONO,
+          fontVariantNumeric: "tabular-nums",
+          paddingLeft: 22,
+          color: C.ink,
+          borderColor: C.line,
+          textAlign: align,
+          boxShadow: "none",
+        }}
+        onFocusCapture={(e) => (e.target.style.boxShadow = `0 0 0 2px ${C.brass}55`)}
+        onBlurCapture={(e) => (e.target.style.boxShadow = "none")}
+      />
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * Root component
+ * ================================================================== */
+function PersonalFinanceBudgetApp() {
+  const [state, setState] = useState(emptyState);
+  const [loaded, setLoaded] = useState(false);
+  const [view, setView] = useState("dashboard");
+  const [saveStatus, setSaveStatus] = useState("idle"); // idle|saving|saved|local
+
+  // Load once on mount.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const s = await loadState();
+      if (active && s) setState({ ...emptyState(), ...s });
+      if (active) setLoaded(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Debounced save whenever state changes (after initial load).
+  useEffect(() => {
+    if (!loaded) return;
+    setSaveStatus("saving");
+    const t = setTimeout(async () => {
+      const ok = await saveState(state);
+      setSaveStatus(ok ? "saved" : "local");
+    }, 500);
+    return () => clearTimeout(t);
+  }, [state, loaded]);
+
+  const allCats = useMemo(
+    () => [...CATEGORIES, ...state.customCategories.map((c) => ({ ...c, key: c.id, custom: true }))],
+    [state.customCategories]
+  );
+
+  /* ---- derived figures ---- */
+  const calc = useMemo(() => {
+    const spendOf = (m, key) => Number(state.months[m]?.spend?.[key] || 0);
+    const monthIncome = (m) =>
+      Number(state.months[m]?.salary || 0) + Number(state.months[m]?.other || 0);
+    const monthExpenses = (m) => allCats.reduce((sum, c) => sum + spendOf(m, c.key), 0);
+
+    const perMonth = MONTHS.map((m) => {
+      const income = monthIncome(m);
+      const expenses = monthExpenses(m);
+      return { month: m, income, expenses, surplus: income - expenses };
+    });
+
+    // Cumulative savings: opening balance + running surplus.
+    let running = Number(state.openingBalance || 0);
+    const savings = perMonth.map((p) => {
+      running += p.surplus;
+      return running;
+    });
+
+    const annualIncome = perMonth.reduce((s, p) => s + p.income, 0);
+    const annualExpenses = perMonth.reduce((s, p) => s + p.expenses, 0);
+    const netSurplus = annualIncome - annualExpenses;
+    const yearEndSavings = Number(state.openingBalance || 0) + netSurplus;
+
+    const catAnnual = {};
+    allCats.forEach((c) => {
+      catAnnual[c.key] = MONTHS.reduce((s, m) => s + spendOf(m, c.key), 0);
+    });
+    const catAvg = {};
+    allCats.forEach((c) => (catAvg[c.key] = catAnnual[c.key] / 12));
+
+    const byType = { Essential: 0, Discretionary: 0, Other: 0 };
+    allCats.forEach((c) => (byType[c.type] += catAnnual[c.key]));
+
+    return {
+      perMonth, savings, annualIncome, annualExpenses, netSurplus,
+      yearEndSavings, catAnnual, catAvg, byType,
+    };
+  }, [state, allCats]);
+
+  /* ---- mutations ---- */
+  const setMonthField = (m, field, value) =>
+    setState((s) => ({ ...s, months: { ...s.months, [m]: { ...s.months[m], [field]: value } } }));
+
+  const setSpend = (m, key, value) =>
+    setState((s) => ({
+      ...s,
+      months: {
+        ...s.months,
+        [m]: { ...s.months[m], spend: { ...s.months[m].spend, [key]: value } },
+      },
+    }));
+
+  const addCustomCategory = (label, type) =>
+    setState((s) => ({
+      ...s,
+      customCategories: [
+        ...s.customCategories,
+        { id: "c_" + Date.now().toString(36), label: label.trim(), type },
+      ],
+    }));
+
+  const removeCustomCategory = (id) =>
+    setState((s) => {
+      const months = {};
+      Object.entries(s.months).forEach(([m, data]) => {
+        const spend = { ...data.spend };
+        delete spend[id];
+        months[m] = { ...data, spend };
+      });
+      const emSpend = { ...s.emergency.spend };
+      delete emSpend[id];
+      return {
+        ...s,
+        months,
+        emergency: { ...s.emergency, spend: emSpend },
+        customCategories: s.customCategories.filter((c) => c.id !== id),
+      };
+    });
+
+  const setEmergency = (patch) =>
+    setState((s) => ({ ...s, emergency: { ...s.emergency, ...patch } }));
+  const setEmergencySpend = (key, value) =>
+    setState((s) => ({
+      ...s,
+      emergency: { ...s.emergency, spend: { ...s.emergency.spend, [key]: value } },
+    }));
+
+  /* ---- data tools ---- */
+  const exportJson = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(state.appName || "budget").replace(/\s+/g, "-").toLowerCase()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+  const importJson = (file) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        setState({ ...emptyState(), ...parsed });
+      } catch (e) {
+        alert("That file could not be read as a saved budget.");
+      }
+    };
+    reader.readAsText(file);
+  };
+  const resetAll = async () => {
+    if (!confirm("Clear every figure and start fresh? This can't be undone.")) return;
+    const fresh = emptyState();
+    fresh.appName = state.appName;
+    setState(fresh);
+    try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+    try {
+      if (window.storage && window.storage.delete) await window.storage.delete(STORE_KEY);
+    } catch (e) {}
+  };
+
+  return (
+    <div style={{ background: C.paper, fontFamily: SANS, color: C.ink }} className="min-h-screen w-full">
+      <TopBar
+        state={state}
+        setState={setState}
+        view={view}
+        setView={setView}
+        saveStatus={saveStatus}
+        onExport={exportJson}
+        onImport={importJson}
+        onSample={() => setState(sampleState())}
+        onReset={resetAll}
+      />
+
+      <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-6 sm:px-6 sm:pb-20">
+        {view === "dashboard" && <Dashboard calc={calc} allCats={allCats} goTracker={() => setView("tracker")} onSample={() => setState(sampleState())} />}
+        {view === "tracker" && (
+          <MonthlyTracker
+            state={state}
+            calc={calc}
+            allCats={allCats}
+            setMonthField={setMonthField}
+            setSpend={setSpend}
+            addCustomCategory={addCustomCategory}
+            removeCustomCategory={removeCustomCategory}
+            setOpening={(v) => setState((s) => ({ ...s, openingBalance: v }))}
+          />
+        )}
+        {view === "emergency" && (
+          <EmergencyFund
+            state={state}
+            calc={calc}
+            allCats={allCats}
+            setEmergency={setEmergency}
+            setEmergencySpend={setEmergencySpend}
+          />
+        )}
+      </main>
+      <BottomNav view={view} setView={setView} />
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * Top navigation
+ * ================================================================== */
+function TopBar({ state, setState, view, setView, saveStatus, onExport, onImport, onSample, onReset }) {
+  const [editing, setEditing] = useState(false);
+  const fileRef = useRef(null);
+
+  const tabs = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "tracker", label: "Monthly Tracker", icon: CalendarDays },
+    { id: "emergency", label: "Emergency Fund", icon: ShieldCheck },
+  ];
+
+  const statusText =
+    saveStatus === "saving" ? "Saving…" :
+    saveStatus === "saved" ? "Saved privately" :
+    saveStatus === "local" ? "Session only" : "";
+
+  return (
+    <header
+      className="sticky top-0 z-20 w-full border-b backdrop-blur"
+      style={{ background: "rgba(255,255,255,0.9)", borderColor: C.line, paddingTop: "env(safe-area-inset-top)" }}
+    >
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-3 sm:px-6">
+        <div className="flex items-center justify-between gap-3">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-lg"
+              style={{ background: C.ink }}
+            >
+              <PiggyBank size={18} color={C.brassSoft} />
+            </div>
+            {editing ? (
+              <input
+                autoFocus
+                value={state.appName}
+                onChange={(e) => setState((s) => ({ ...s, appName: e.target.value }))}
+                onBlur={() => setEditing(false)}
+                onKeyDown={(e) => e.key === "Enter" && setEditing(false)}
+                className="rounded-md border px-2 py-1 text-base font-semibold outline-none"
+                style={{ borderColor: C.line, color: C.ink, maxWidth: 220 }}
+              />
+            ) : (
+              <button
+                onClick={() => setEditing(true)}
+                className="group flex items-center gap-1.5"
+                title="Rename"
+              >
+                <span className="text-base font-semibold tracking-tight" style={{ color: C.ink }}>
+                  {state.appName || "Ledger"}
+                </span>
+                <Pencil size={13} className="opacity-0 transition group-hover:opacity-100" style={{ color: C.ink3 }} />
+              </button>
+            )}
+          </div>
+
+          {/* Tools */}
+          <div className="flex items-center gap-1.5">
+            <span className="hidden items-center gap-1.5 pr-1 text-xs sm:flex" style={{ color: C.ink3 }}>
+              {saveStatus === "saved" && <Check size={13} style={{ color: C.pos }} />}
+              {statusText}
+            </span>
+            <ToolButton title="Load example numbers" onClick={onSample}><Sparkles size={16} /></ToolButton>
+            <ToolButton title="Export a backup (.json)" onClick={onExport}><Download size={16} /></ToolButton>
+            <ToolButton title="Import a backup" onClick={() => fileRef.current?.click()}><Upload size={16} /></ToolButton>
+            <ToolButton title="Reset everything" onClick={onReset}><RotateCcw size={16} /></ToolButton>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImport(f);
+                e.target.value = "";
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <nav className="hidden items-center gap-1 overflow-x-auto sm:flex">
+          {tabs.map((t) => {
+            const active = view === t.id;
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setView(t.id)}
+                className="relative flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition"
+                style={{
+                  color: active ? C.ink : C.ink2,
+                  background: active ? C.brassSoft : "transparent",
+                }}
+              >
+                <Icon size={16} style={{ color: active ? C.brass : C.ink3 }} />
+                {t.label}
+                {active && (
+                  <span
+                    className="absolute left-2 right-2 h-0.5 rounded-full"
+                    style={{ background: C.brass, bottom: -13 }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+function ToolButton({ children, title, onClick }) {
+  return (
+    <button
+      title={title}
+      onClick={onClick}
+      className="flex h-9 w-9 items-center justify-center rounded-lg border transition hover:bg-white"
+      style={{ borderColor: C.line, color: C.ink2, background: "transparent" }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* Reusable card */
+function Card({ children, className = "", style = {} }) {
+  return (
+    <div
+      className={`rounded-2xl border ${className}`}
+      style={{ background: C.surface, borderColor: C.line, ...style }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function SectionLabel({ children, right }) {
+  return (
+    <div className="mb-3 flex items-center justify-between">
+      <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: C.ink3 }}>
+        {children}
+      </h2>
+      {right}
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * Dashboard
+ * ================================================================== */
+function Dashboard({ calc, allCats, goTracker, onSample }) {
+  const { annualIncome, annualExpenses, netSurplus, yearEndSavings, perMonth, byType, catAnnual, catAvg } = calc;
+  const hasData = annualIncome !== 0 || annualExpenses !== 0;
+
+  const totalExp = byType.Essential + byType.Discretionary + byType.Other || 1;
+  const savingsRate = annualIncome > 0 ? (netSurplus / annualIncome) * 100 : 0;
+
+  const rankedCats = useMemo(
+    () => allCats.map((c) => ({ ...c, annual: catAnnual[c.key], avg: catAvg[c.key] })).sort((a, b) => b.annual - a.annual),
+    [allCats, catAnnual, catAvg]
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Hero */}
+      <div
+        className="overflow-hidden rounded-2xl"
+        style={{ background: C.ink, color: "#fff" }}
+      >
+        <div className="grid grid-cols-1 gap-px sm:grid-cols-2 lg:grid-cols-4" style={{ background: "rgba(255,255,255,0.08)" }}>
+          <HeroStat
+            label="Year-end savings"
+            value={yearEndSavings}
+            accent
+            sub={`${savingsRate >= 0 ? "+" : ""}${savingsRate.toFixed(1)}% of income saved`}
+            icon={PiggyBank}
+          />
+          <HeroStat label="Annual income" value={annualIncome} icon={Wallet} />
+          <HeroStat label="Annual expenses" value={annualExpenses} icon={ArrowDownRight} />
+          <HeroStat
+            label="Net surplus"
+            value={netSurplus}
+            signed
+            sub={netSurplus >= 0 ? "You spent less than you earned" : "Spending outpaced income"}
+            icon={netSurplus >= 0 ? TrendingUp : TrendingDown}
+          />
+        </div>
+      </div>
+
+      {!hasData ? (
+        <Card className="px-6 py-12 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: C.brassSoft }}>
+            <Sparkles size={20} style={{ color: C.brass }} />
+          </div>
+          <h3 className="text-lg font-semibold" style={{ color: C.ink }}>Your year is a blank page</h3>
+          <p className="mx-auto mt-1 max-w-md text-sm" style={{ color: C.ink2 }}>
+            Add a month of numbers to see your cash flow take shape — or drop in the example figures to explore first.
+          </p>
+          <div className="mt-5 flex items-center justify-center gap-2">
+            <button onClick={goTracker} className="rounded-lg px-4 py-2 text-sm font-medium text-white" style={{ background: C.ink }}>
+              Enter a month
+            </button>
+            <button onClick={onSample} className="rounded-lg border px-4 py-2 text-sm font-medium" style={{ borderColor: C.line, color: C.ink }}>
+              Load example numbers
+            </button>
+          </div>
+        </Card>
+      ) : (
+        <>
+          {/* Cash-flow strip — the signature view */}
+          <Card className="p-5">
+            <SectionLabel
+              right={
+                <div className="flex items-center gap-4 text-xs" style={{ color: C.ink2 }}>
+                  <span className="flex items-center gap-1.5"><Dot color={C.pos} /> Surplus</span>
+                  <span className="flex items-center gap-1.5"><Dot color={C.neg} /> Deficit</span>
+                </div>
+              }
+            >
+              Monthly cash flow
+            </SectionLabel>
+            <CashflowStrip perMonth={perMonth} savings={calc.savings} />
+          </Card>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            {/* Essential vs discretionary */}
+            <Card className="p-5 lg:col-span-1">
+              <SectionLabel>Where the money goes</SectionLabel>
+              <div className="flex h-3 w-full overflow-hidden rounded-full" style={{ background: C.line }}>
+                <Bar w={(byType.Essential / totalExp) * 100} color={C.essential} />
+                <Bar w={(byType.Discretionary / totalExp) * 100} color={C.disc} />
+                <Bar w={(byType.Other / totalExp) * 100} color={C.other} />
+              </div>
+              <div className="mt-4 flex flex-col gap-3">
+                <SplitRow label="Essential" color={C.essential} value={byType.Essential} pct={(byType.Essential / totalExp) * 100} />
+                <SplitRow label="Discretionary" color={C.disc} value={byType.Discretionary} pct={(byType.Discretionary / totalExp) * 100} />
+                {byType.Other > 0 && (
+                  <SplitRow label="Other / Investments" color={C.other} value={byType.Other} pct={(byType.Other / totalExp) * 100} />
+                )}
+              </div>
+            </Card>
+
+            {/* Category breakdown */}
+            <Card className="lg:col-span-2">
+              <div className="p-5 pb-2">
+                <SectionLabel right={<span className="text-xs" style={{ color: C.ink3 }}>avg / month</span>}>
+                  Annual by category
+                </SectionLabel>
+              </div>
+              <div className="overflow-y-auto px-2 pb-2" style={{ maxHeight: 360 }}>
+                {rankedCats.filter((c) => c.annual > 0).map((c) => (
+                  <div key={c.key} className="flex items-center gap-3 rounded-lg px-3 py-2" style={{ borderBottom: `1px solid ${C.paper}` }}>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium" style={{ color: C.ink }}>{c.label}</span>
+                        <TypeChip type={c.type} />
+                      </div>
+                    </div>
+                    <Num value={c.annual} className="text-sm" style={{ color: C.ink }} />
+                    <Num value={c.avg} className="w-24 text-right text-xs" style={{ color: C.ink3 }} />
+                  </div>
+                ))}
+                {rankedCats.every((c) => c.annual === 0) && (
+                  <p className="px-3 py-6 text-center text-sm" style={{ color: C.ink3 }}>No expenses recorded yet.</p>
+                )}
+              </div>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function HeroStat({ label, value, sub, accent, signed, icon: Icon }) {
+  let color = "#fff";
+  if (signed) color = value >= 0 ? "#7FE3B6" : "#F2A39B";
+  if (accent) color = C.brassSoft;
+  return (
+    <div className="px-5 py-5" style={{ background: C.ink }}>
+      <div className="mb-2 flex items-center gap-2">
+        {Icon && <Icon size={14} style={{ color: "rgba(255,255,255,0.55)" }} />}
+        <span className="text-xs font-medium uppercase tracking-wider" style={{ color: "rgba(255,255,255,0.55)" }}>{label}</span>
+      </div>
+      <Num value={value} dp={0} className="text-2xl font-semibold" style={{ color }} />
+      {sub && <div className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>{sub}</div>}
+    </div>
+  );
+}
+
+function Dot({ color }) {
+  return <span className="inline-block h-2 w-2 rounded-full" style={{ background: color }} />;
+}
+function Bar({ w, color }) {
+  return <div style={{ width: `${Math.max(0, w)}%`, background: color }} />;
+}
+function SplitRow({ label, color, value, pct }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="flex items-center gap-2 text-sm" style={{ color: C.ink2 }}>
+        <Dot color={color} /> {label}
+      </span>
+      <span className="flex items-baseline gap-2">
+        <Num value={value} className="text-sm" style={{ color: C.ink }} />
+        <span className="text-xs" style={{ color: C.ink3, fontFamily: MONO }}>{pct.toFixed(0)}%</span>
+      </span>
+    </div>
+  );
+}
+
+/* 12-month surplus/deficit bars with a zero baseline. */
+function CashflowStrip({ perMonth, savings }) {
+  const maxAbs = Math.max(1, ...perMonth.map((p) => Math.abs(p.surplus)));
+  const HALF = 64;
+  return (
+    <div>
+      <div className="relative" style={{ height: HALF * 2 }}>
+        {/* zero baseline */}
+        <div className="absolute left-0 right-0" style={{ top: HALF, height: 1, background: C.lineStrong }} />
+        <div className="flex h-full items-stretch gap-1.5">
+          {perMonth.map((p) => {
+            const up = p.surplus > 0 ? (p.surplus / maxAbs) * (HALF - 6) : 0;
+            const down = p.surplus < 0 ? (Math.abs(p.surplus) / maxAbs) * (HALF - 6) : 0;
+            return (
+              <div
+                key={p.month}
+                className="group flex flex-1 flex-col items-center"
+                title={`${MONTH_FULL[p.month]} — surplus ${money(p.surplus)}`}
+              >
+                <div className="flex w-full flex-1 items-end justify-center">
+                  <div className="w-2/3 rounded-t" style={{ height: up, background: C.pos, minHeight: up > 0 ? 3 : 0 }} />
+                </div>
+                <div className="flex w-full flex-1 items-start justify-center">
+                  <div className="w-2/3 rounded-b" style={{ height: down, background: C.neg, minHeight: down > 0 ? 3 : 0 }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-2 flex gap-1.5">
+        {perMonth.map((p) => (
+          <div key={p.month} className="flex-1 text-center text-xs" style={{ color: C.ink3 }}>
+            {p.month[0]}
+          </div>
+        ))}
+      </div>
+      {/* cumulative savings readout */}
+      <div className="mt-4 flex items-center justify-between rounded-lg px-3 py-2" style={{ background: C.paper }}>
+        <span className="text-xs font-medium uppercase tracking-wider" style={{ color: C.ink3 }}>
+          Savings balance · Dec
+        </span>
+        <Num value={savings[savings.length - 1]} signed className="text-sm font-semibold" />
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * Monthly Tracker
+ * ================================================================== */
+function MonthlyTracker({ state, calc, allCats, setMonthField, setSpend, addCustomCategory, removeCustomCategory, setOpening }) {
+  const [month, setMonth] = useState(() => {
+    const i = new Date().getMonth();
+    return MONTHS[i] || "Jan";
+  });
+  const data = state.months[month];
+  const mp = calc.perMonth[MONTHS.indexOf(month)];
+  const runningSavings = calc.savings[MONTHS.indexOf(month)];
+
+  const groups = useMemo(() => {
+    const g = { Essential: [], Discretionary: [], Other: [] };
+    allCats.forEach((c) => g[c.type].push(c));
+    return g;
+  }, [allCats]);
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Month selector */}
+      <div className="flex flex-wrap gap-1.5">
+        {MONTHS.map((m) => {
+          const active = m === month;
+          const filled = calc.perMonth[MONTHS.indexOf(m)].income !== 0 || calc.perMonth[MONTHS.indexOf(m)].expenses !== 0;
+          return (
+            <button
+              key={m}
+              onClick={() => setMonth(m)}
+              className="relative rounded-lg px-3 py-1.5 text-sm font-medium transition"
+              style={{
+                background: active ? C.ink : C.surface,
+                color: active ? "#fff" : C.ink2,
+                border: `1px solid ${active ? C.ink : C.line}`,
+              }}
+            >
+              {m}
+              {filled && !active && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full" style={{ background: C.brass }} />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Inputs */}
+        <div className="flex flex-col gap-6 lg:col-span-2">
+          <Card className="p-5">
+            <SectionLabel>{MONTH_FULL[month]} · Income after tax</SectionLabel>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Job salary">
+                <NumberInput value={data.salary} ariaLabel="Job salary" onChange={(v) => setMonthField(month, "salary", v)} />
+              </Field>
+              <Field label="Other income">
+                <NumberInput value={data.other} ariaLabel="Other income" onChange={(v) => setMonthField(month, "other", v)} />
+              </Field>
+            </div>
+          </Card>
+
+          {["Essential", "Discretionary", "Other"].map((type) =>
+            groups[type].length ? (
+              <Card key={type} className="p-5">
+                <SectionLabel>
+                  <span className="flex items-center gap-2">
+                    Expenses <TypeChip type={type} />
+                  </span>
+                </SectionLabel>
+                <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+                  {groups[type].map((c) => (
+                    <div key={c.key} className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <Field label={c.label}>
+                          <NumberInput
+                            value={data.spend[c.key] || 0}
+                            ariaLabel={c.label}
+                            onChange={(v) => setSpend(month, c.key, v)}
+                          />
+                        </Field>
+                      </div>
+                      {c.custom && (
+                        <button
+                          title="Remove category"
+                          onClick={() => removeCustomCategory(c.key)}
+                          className="mt-5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-white"
+                          style={{ color: C.ink3 }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            ) : null
+          )}
+
+          <AddCategory onAdd={addCustomCategory} />
+        </div>
+
+        {/* Live month summary */}
+        <div className="flex flex-col gap-6">
+          <Card className="p-5">
+            <SectionLabel>{month} summary</SectionLabel>
+            <div className="flex flex-col gap-3">
+              <SummaryLine label="Total income" value={mp.income} />
+              <SummaryLine label="Total expenses" value={mp.expenses} />
+              <div className="my-1 h-px" style={{ background: C.line }} />
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold" style={{ color: C.ink }}>
+                  {mp.surplus >= 0 ? "Surplus" : "Deficit"}
+                </span>
+                <Num value={mp.surplus} signed className="text-lg font-semibold" />
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-5" style={{ background: C.ink }}>
+            <div className="mb-1 flex items-center gap-2">
+              <PiggyBank size={14} style={{ color: "rgba(255,255,255,0.55)" }} />
+              <span className="text-xs font-medium uppercase tracking-wider" style={{ color: "rgba(255,255,255,0.55)" }}>
+                Savings through {month}
+              </span>
+            </div>
+            <Num value={runningSavings} dp={0} className="text-2xl font-semibold" style={{ color: C.brassSoft }} />
+            <p className="mt-2 text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>
+              Opening balance plus every month's surplus, carried forward.
+            </p>
+          </Card>
+
+          <Card className="p-5">
+            <SectionLabel>Opening balance</SectionLabel>
+            <NumberInput value={state.openingBalance} ariaLabel="Opening balance" onChange={setOpening} />
+            <p className="mt-2 text-xs" style={{ color: C.ink3 }}>
+              What you had saved before January. The running balance builds on this.
+            </p>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm" style={{ color: C.ink2 }}>{label}</span>
+      {children}
+    </label>
+  );
+}
+function SummaryLine({ label, value }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-sm" style={{ color: C.ink2 }}>{label}</span>
+      <Num value={value} className="text-sm" style={{ color: C.ink }} />
+    </div>
+  );
+}
+
+function AddCategory({ onAdd }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [type, setType] = useState("Essential");
+  if (!open)
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        className="flex items-center justify-center gap-2 rounded-2xl border border-dashed py-3 text-sm font-medium transition hover:bg-white"
+        style={{ borderColor: C.lineStrong, color: C.ink2 }}
+      >
+        <Plus size={16} /> Add a custom category
+      </button>
+    );
+  return (
+    <Card className="p-5">
+      <SectionLabel>New category</SectionLabel>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="flex-1">
+          <Field label="Name">
+            <input
+              autoFocus
+              value={name}
+              placeholder="e.g. Pet care"
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none"
+              style={{ borderColor: C.line, color: C.ink }}
+            />
+          </Field>
+        </div>
+        <div className="sm:w-44">
+          <Field label="Type">
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              className="w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none"
+              style={{ borderColor: C.line, color: C.ink }}
+            >
+              <option>Essential</option>
+              <option>Discretionary</option>
+              <option>Other</option>
+            </select>
+          </Field>
+        </div>
+        <div className="flex gap-2">
+          <button
+            disabled={!name.trim()}
+            onClick={() => {
+              onAdd(name, type);
+              setName("");
+              setType("Essential");
+              setOpen(false);
+            }}
+            className="rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+            style={{ background: C.ink }}
+          >
+            Add
+          </button>
+          <button onClick={() => setOpen(false)} className="rounded-lg border px-4 py-2 text-sm" style={{ borderColor: C.line, color: C.ink2 }}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/* ================================================================== *
+ * Emergency Fund
+ * ================================================================== */
+function EmergencyFund({ state, calc, allCats, setEmergency, setEmergencySpend }) {
+  const em = state.emergency || { months: 6, spend: {}, currentFunds: 0, monthlyContribution: 0 };
+  const months = em.months || 1;
+
+  const groups = useMemo(() => {
+    const g = { Essential: [], Discretionary: [], Other: [] };
+    allCats.forEach((c) => g[c.type].push(c));
+    return g;
+  }, [allCats]);
+
+  const rows = useMemo(
+    () =>
+      allCats
+        .map((c) => ({ ...c, monthly: Number(em.spend?.[c.key] || 0) }))
+        .filter((c) => c.monthly > 0)
+        .sort((a, b) => b.monthly - a.monthly),
+    [allCats, em.spend]
+  );
+
+  const monthlyTotal = rows.reduce((s, r) => s + r.monthly, 0);
+  const required = monthlyTotal * months;
+  const current = Number(em.currentFunds || 0);
+  const contribution = Number(em.monthlyContribution || 0);
+  const stillNeeded = Math.max(required - current, 0);
+  const surplus = current - required;
+  const coverage = required > 0 ? Math.min(current / required, 1) : current > 0 ? 1 : 0;
+  const monthsToGoal = stillNeeded > 0 && contribution > 0 ? stillNeeded / contribution : null;
+  const monthsToGoalCeil = monthsToGoal === null ? null : Math.ceil(monthsToGoal);
+  const hasExpenses = monthlyTotal > 0;
+
+  const targetLabel = useMemo(() => {
+    if (!monthsToGoalCeil) return null;
+    const d = new Date();
+    d.setMonth(d.getMonth() + monthsToGoalCeil);
+    return d.toLocaleDateString("en-CA", { month: "long", year: "numeric" });
+  }, [monthsToGoalCeil]);
+
+  const copyFromTracker = () => {
+    const spend = {};
+    allCats.forEach((c) => {
+      const v = calc.catAvg[c.key];
+      if (v > 0) spend[c.key] = Math.round(v * 100) / 100;
+    });
+    setEmergency({ spend });
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Controls */}
+      <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <SectionLabel>Months of reserve</SectionLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <select
+                value={months}
+                onChange={(e) => setEmergency({ months: Number(e.target.value) })}
+                aria-label="Months of reserve"
+                className="appearance-none rounded-lg border bg-white py-2 pl-4 pr-10 text-sm font-medium outline-none"
+                style={{ borderColor: C.line, color: C.ink, minWidth: 130 }}
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? "month" : "months"}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={16}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                style={{ color: C.ink3 }}
+              />
+            </div>
+            <span className="text-sm" style={{ color: C.ink2 }}>
+              of expenses set aside
+            </span>
+          </div>
+        </div>
+        <button
+          onClick={copyFromTracker}
+          className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition hover:bg-white"
+          style={{ borderColor: C.line, color: C.ink2 }}
+          title="Fill the amounts below with your tracker's monthly averages"
+        >
+          <Copy size={15} /> Copy averages from tracker
+        </button>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Manual monthly expenses */}
+        <div className="lg:col-span-2">
+          <Card className="p-5">
+            <SectionLabel>Monthly expenses to cover</SectionLabel>
+            <p className="-mt-1 mb-4 text-sm" style={{ color: C.ink2 }}>
+              Enter what you'd need each month if your income stopped. Leave anything you wouldn't cover at zero.
+            </p>
+            {["Essential", "Discretionary", "Other"].map((type) =>
+              groups[type].length ? (
+                <div key={type} className="mb-5 last:mb-0">
+                  <div className="mb-2">
+                    <TypeChip type={type} />
+                  </div>
+                  <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+                    {groups[type].map((c) => (
+                      <Field key={c.key} label={c.label}>
+                        <NumberInput
+                          value={em.spend?.[c.key] || 0}
+                          ariaLabel={c.label}
+                          onChange={(v) => setEmergencySpend(c.key, v)}
+                        />
+                      </Field>
+                    ))}
+                  </div>
+                </div>
+              ) : null
+            )}
+          </Card>
+        </div>
+
+        {/* Right column: position + result */}
+        <div className="flex flex-col gap-6">
+          <Card className="p-5">
+            <SectionLabel>Your position</SectionLabel>
+            <div className="flex flex-col gap-4">
+              <Field label="Emergency savings you have now">
+                <NumberInput
+                  value={em.currentFunds}
+                  ariaLabel="Current emergency savings"
+                  onChange={(v) => setEmergency({ currentFunds: v })}
+                />
+              </Field>
+              <Field label="Amount you save toward it each month">
+                <NumberInput
+                  value={em.monthlyContribution}
+                  ariaLabel="Monthly contribution"
+                  onChange={(v) => setEmergency({ monthlyContribution: v })}
+                />
+              </Field>
+            </div>
+          </Card>
+
+          <Card className="p-6" style={{ background: C.ink }}>
+            <div className="mb-1 flex items-center gap-2">
+              <ShieldCheck size={15} style={{ color: "rgba(255,255,255,0.55)" }} />
+              <span
+                className="text-xs font-medium uppercase tracking-wider"
+                style={{ color: "rgba(255,255,255,0.55)" }}
+              >
+                {months}-month reserve needed
+              </span>
+            </div>
+            <Num value={required} dp={0} className="text-3xl font-semibold" style={{ color: C.brassSoft }} />
+            <p className="mt-1 text-sm" style={{ color: "rgba(255,255,255,0.6)" }}>
+              {hasExpenses ? (
+                <>
+                  <span style={{ fontFamily: MONO, color: "#fff" }}>{money(monthlyTotal, 0)}</span>/mo × {months}
+                </>
+              ) : (
+                "Add monthly expenses to size your fund."
+              )}
+            </p>
+
+            {/* coverage */}
+            <div className="mt-5">
+              <div
+                className="mb-2 flex items-center justify-between text-xs"
+                style={{ color: "rgba(255,255,255,0.6)" }}
+              >
+                <span>Funded so far</span>
+                <span style={{ fontFamily: MONO }}>{(coverage * 100).toFixed(0)}%</span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full" style={{ background: "rgba(255,255,255,0.15)" }}>
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${coverage * 100}%`, background: stillNeeded <= 0 ? "#7FE3B6" : C.brass }}
+                />
+              </div>
+            </div>
+
+            {/* current vs still-needed */}
+            <div className="mt-5 flex flex-col gap-3 border-t pt-4" style={{ borderColor: "rgba(255,255,255,0.12)" }}>
+              <ResultRow label="You have now" value={current} />
+              {stillNeeded > 0 ? (
+                <ResultRow label="Still needed" value={stillNeeded} tone="neg" />
+              ) : (
+                <ResultRow label="Surplus over target" value={Math.abs(surplus)} tone="pos" />
+              )}
+            </div>
+
+            {/* time to goal */}
+            <div className="mt-5 rounded-xl p-4" style={{ background: "rgba(255,255,255,0.06)" }}>
+              {!hasExpenses ? (
+                <p className="text-sm" style={{ color: "rgba(255,255,255,0.7)" }}>
+                  Enter your monthly expenses to get started.
+                </p>
+              ) : stillNeeded <= 0 ? (
+                <p className="text-sm" style={{ color: "#7FE3B6" }}>
+                  You've reached your {months}-month reserve — you're covered.
+                </p>
+              ) : contribution <= 0 ? (
+                <p className="text-sm" style={{ color: "rgba(255,255,255,0.7)" }}>
+                  Enter how much you save each month to see how long it'll take to get there.
+                </p>
+              ) : (
+                <>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-2xl font-semibold" style={{ color: "#fff", fontFamily: MONO }}>
+                      {monthsToGoalCeil}
+                    </span>
+                    <span className="text-sm" style={{ color: "rgba(255,255,255,0.7)" }}>
+                      {monthsToGoalCeil === 1 ? "month" : "months"} to go
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm" style={{ color: "rgba(255,255,255,0.6)" }}>
+                    Putting all <span style={{ fontFamily: MONO, color: "#fff" }}>{money(contribution, 0)}</span>/mo toward it,
+                    you'll reach <span style={{ fontFamily: MONO, color: "#fff" }}>{money(required, 0)}</span>
+                    {targetLabel ? (
+                      <>
+                        {" "}around <span style={{ color: "#fff" }}>{targetLabel}</span>
+                      </>
+                    ) : null}
+                    .
+                  </p>
+                </>
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      {/* Reserve by category */}
+      <Card>
+        <div className="p-5 pb-2">
+          <SectionLabel right={<span className="text-xs" style={{ color: C.ink3 }}>monthly × {months} = reserve</span>}>
+            Reserve by category
+          </SectionLabel>
+        </div>
+        <div className="overflow-x-auto px-2 pb-2">
+          {rows.length === 0 ? (
+            <p className="px-3 py-8 text-center text-sm" style={{ color: C.ink3 }}>
+              No expenses entered yet. Add amounts above to build your reserve table.
+            </p>
+          ) : (
+            <div style={{ minWidth: 420 }}>
+              <div
+                className="flex items-center gap-3 px-3 py-2 text-xs font-medium uppercase tracking-wider"
+                style={{ color: C.ink3 }}
+              >
+                <span className="flex-1">Category</span>
+                <span className="w-28 text-right">Monthly</span>
+                <span className="w-28 text-right">× {months}</span>
+              </div>
+              {rows.map((r) => (
+                <div
+                  key={r.key}
+                  className="flex items-center gap-3 rounded-lg px-3 py-2"
+                  style={{ borderBottom: `1px solid ${C.paper}` }}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="truncate text-sm font-medium" style={{ color: C.ink }}>
+                      {r.label}
+                    </span>
+                    <TypeChip type={r.type} />
+                  </div>
+                  <Num value={r.monthly} className="w-28 text-right text-sm" style={{ color: C.ink2 }} />
+                  <Num value={r.monthly * months} className="w-28 text-right text-sm font-medium" style={{ color: C.ink }} />
+                </div>
+              ))}
+              <div className="mt-1 flex items-center gap-3 rounded-lg px-3 py-3" style={{ background: C.brassSoft }}>
+                <span className="flex-1 text-sm font-semibold" style={{ color: C.ink }}>
+                  Total emergency fund
+                </span>
+                <Num value={monthlyTotal} className="w-28 text-right text-sm" style={{ color: C.ink2 }} />
+                <Num value={required} className="w-28 text-right text-base font-semibold" style={{ color: C.ink }} />
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function ResultRow({ label, value, tone }) {
+  const color = tone === "neg" ? "#F2A39B" : tone === "pos" ? "#7FE3B6" : "#fff";
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-sm" style={{ color: "rgba(255,255,255,0.7)" }}>
+        {label}
+      </span>
+      <Num value={value} dp={0} className="text-sm font-semibold" style={{ color }} />
+    </div>
+  );
+}
+
+function MiniStat({ label, value, raw, signed, icon: Icon }) {
+  return (
+    <Card className="p-4">
+      <div className="mb-1 flex items-center gap-2">
+        {Icon && <Icon size={13} style={{ color: C.ink3 }} />}
+        <span className="text-xs font-medium uppercase tracking-wider" style={{ color: C.ink3 }}>{label}</span>
+      </div>
+      {raw ? (
+        <span className="text-xl font-semibold" style={{ color: C.ink, fontFamily: MONO }}>{raw}</span>
+      ) : (
+        <Num value={value} dp={0} signed={signed} className="text-xl font-semibold" style={{ color: C.ink }} />
+      )}
+    </Card>
+  );
+}
+
+
+/* Mobile bottom navigation — the native-app touch */
+function BottomNav({ view, setView }) {
+  const tabs = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "tracker", label: "Tracker", icon: CalendarDays },
+    { id: "emergency", label: "Emergency", icon: ShieldCheck },
+  ];
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t sm:hidden"
+      style={{
+        background: "rgba(255,255,255,0.96)",
+        borderColor: C.line,
+        backdropFilter: "blur(8px)",
+        WebkitBackdropFilter: "blur(8px)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+      }}
+    >
+      {tabs.map((t) => {
+        const active = view === t.id;
+        const Icon = t.icon;
+        return (
+          <button
+            key={t.id}
+            onClick={() => setView(t.id)}
+            className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5"
+            aria-label={t.label}
+          >
+            <Icon size={20} style={{ color: active ? C.brass : C.ink3 }} />
+            <span className="text-xs font-medium" style={{ color: active ? C.ink : C.ink3 }}>
+              {t.label}
+            </span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+const rootEl = document.getElementById("root");
+createRoot(rootEl).render(<PersonalFinanceBudgetApp />);
+
+  </script>
+</body>
+</html>
